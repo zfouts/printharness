@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "printharness"
+version = "0.1.0"
+description = "Scaffolding for designing, checking, slicing and rendering 3D prints with Claude Code"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "trimesh",
+    "manifold3d",
+    "shapely",
+    "networkx",
+    "scipy",
+    "rtree",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+cad = ["build123d"]
+
+[tool.setuptools]
+packages = ["printharness"]
+
+[tool.setuptools.package-data]
+printharness = ["blender_scene.py"]
