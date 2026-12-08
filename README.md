@@ -6,13 +6,27 @@ project 3MFs, verification and product renders out.
 
 ![slide box example](examples/slide_box/renders/slide_box.png)
 
-It's two things:
+It's three things:
 
 1. **`templates/CLAUDE.md`**: the working rules for a designs folder. It covers
    the folder layout, design rules (print flat, orient for strength, parametric
    with fit tests), a verification checklist, output formats, renders and
    READMEs, and gotchas.
 2. **The `printharness` package**: the helpers those rules call for.
+3. **A Claude Code plugin** with the `designing-3d-prints` skill. It teaches
+   Claude to find or install the package and run a print job through it:
+   model, export, check fit and strength, write the 3MF, slice and render.
+
+## Install the Claude Code plugin
+
+```
+/plugin marketplace add zfouts/printharness
+/plugin install printharness@printharness
+```
+
+Then ask for a print ("a wall hook for a 20 mm rod that holds 2 kg, PETG").
+The skill sets up `.venv` with printharness in your designs folder if it
+isn't there. The app requirements are under Setup below.
 
 | Module | What it does |
 |---|---|
@@ -137,8 +151,10 @@ and skip when it can't start.
   (0.2 mm layers, 256 mm bed, PLA). Pass `--machine`, `--process` and
   `--filament` with complete (non-inheriting) profile JSONs for your printer's
   real numbers.
-- **Strengths are datasheet values.** `strength` uses Bambu Lab's published
-  tensile strengths, from ideal test bars. Real parts, especially across the
-  layers, come in lower; choose the required safety factor with that in mind.
+- **Strengths start from datasheet values.** `strength` uses Bambu Lab's
+  published tensile strengths, from ideal test bars. Real parts come in lower
+  across the layers, so checks scale across-layer strength by `ACROSS_DERATE`
+  (15/35: PLA's 35 MPa becomes the house rule's 15). Pass `across_derate=1.0`
+  for the raw datasheet number.
 - **Fonts.** The fonts in `printharness/fonts/` are under the SIL Open Font
   License; the license files are included.

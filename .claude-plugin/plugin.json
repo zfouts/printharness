@@ -1,0 +1,19 @@
+{
+  "name": "printharness",
+  "version": "0.4.0",
+  "description": "Design print-ready FDM parts with Claude Code: parametric models (SolidCraft, OpenSCAD, manifold3d), fit and strength checks, Bambu/Orca project 3MFs, slice checks and Blender renders, using the printharness Python package.",
+  "author": {
+    "name": "zfouts",
+    "url": "https://github.com/zfouts"
+  },
+  "homepage": "https://github.com/zfouts/printharness",
+  "repository": "https://github.com/zfouts/printharness",
+  "keywords": [
+    "3d-printing",
+    "fdm",
+    "openscad",
+    "3mf",
+    "orcaslicer",
+    "cad"
+  ]
+}

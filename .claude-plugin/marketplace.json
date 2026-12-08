@@ -1,0 +1,15 @@
+{
+  "name": "printharness",
+  "description": "printharness: design, check, slice and render FDM 3D prints with Claude Code.",
+  "owner": {
+    "name": "zfouts",
+    "url": "https://github.com/zfouts"
+  },
+  "plugins": [
+    {
+      "name": "printharness",
+      "source": "./",
+      "description": "Design print-ready FDM parts with the printharness package: model, check, 3MF, slice, render."
+    }
+  ]
+}

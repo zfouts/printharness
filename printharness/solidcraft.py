@@ -401,7 +401,11 @@ def import_mesh(d, src, out_dir, names=None, clean=0.002,
             tries += [(clean, m) for m in methods]
         tried, won = [], None
         for tol, method in tries:
-            mesh = shell if tol is None else clean_mesh(shell, tol)
+            try:
+                mesh = shell if tol is None else clean_mesh(shell, tol)
+            except ValueError as e:             # cleaning broke the shell: record it, try the next
+                tried.append((tol, method, str(e)[:300]))
+                continue
             mesh.export(path)
             with session(allow=[out_dir]) as s:
                 try:
