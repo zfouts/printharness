@@ -2,6 +2,10 @@
 
 Geometry is shapely in 2D (mm) and manifold3d in 3D.
 
+Lettering: text_outline("Hello", "Lobster", size=20) gives shapely polygons
+from a bundled font (Lobster, UnifrakturCook, UnifrakturMaguntia; SIL OFL)
+or any .ttf/.otf path.
+
 Frames: the "art" frame is u right / v up looking at the face, in mm, with v = 0
 at the art's lowest point, w = 0 at the face and w = T at the back. The assembly
 frame is X right, Y away from the viewer, Z up, base bottom on Z = 0.
@@ -9,8 +13,6 @@ frame is X right, Y away from the viewer, Z up, base bottom on Z = 0.
 
 import math
 import os
-import uuid
-import zipfile
 
 import numpy as np
 import shapely
@@ -110,6 +112,60 @@ def cross_section(g):
     return CrossSection(rings, FillRule.Positive)
 
 
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+FONTS = {"Lobster": "Lobster-Regular.ttf",
+         "UnifrakturCook": "UnifrakturCook-Bold.ttf",
+         "UnifrakturMaguntia": "UnifrakturMaguntia-Book.ttf"}
+
+
+def font_path(font):
+    """A bundled font's file (by name, from FONTS) or a path to any font file."""
+    if font in FONTS:
+        return os.path.join(FONT_DIR, FONTS[font])
+    if os.path.isfile(font):
+        return font
+    raise ValueError(f"unknown font {font!r}: use one of {sorted(FONTS)} or a font file path")
+
+
+def text_outline(text, font="Lobster", size=10.0, tolerance=0.01):
+    """Text as shapely polygons in mm: size is the font size (roughly the
+    capital height plus descender), baseline on v = 0, starting at u = 0.
+    Glyph contours are filled with the non-zero winding rule, so overlapping
+    strokes (script fonts) merge instead of punching holes; tolerance is the
+    largest deviation from the true curves, in mm."""
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.textpath import TextPath
+    # matplotlib flattens curves to about one unit, so lay the text out big
+    # enough that one unit is `tolerance`, then scale back down
+    scale = size / tolerance
+    path = TextPath((0, 0), text, size=scale, prop=FontProperties(fname=font_path(font)))
+    rings = [r * (size / scale) for r in path.to_polygons(closed_only=True) if len(r) >= 4]
+    if not rings:
+        return multi([])
+    cs = CrossSection([r[:-1] if np.allclose(r[0], r[-1]) else r for r in rings],
+                      FillRule.NonZero)
+    return _to_shapely(cs)
+
+
+def _to_shapely(cs):
+    """manifold3d CrossSection -> shapely MultiPolygon (outer rings are CCW,
+    holes CW; each hole goes in the smallest outer ring around it)."""
+    outers, holes = [], []
+    for ring in cs.to_polygons():
+        ring = np.asarray(ring)
+        if len(ring) < 3:
+            continue
+        p = Polygon(ring)
+        (outers if p.exterior.is_ccw else holes).append(p)
+    rooms = {i: [] for i in range(len(outers))}
+    for h in holes:
+        pt = h.representative_point()
+        inside = [i for i, o in enumerate(outers) if o.contains(pt)]
+        if inside:
+            rooms[min(inside, key=lambda i: outers[i].area)].append(h.exterior.coords)
+    return multi([Polygon(o.exterior.coords, rooms[i]) for i, o in enumerate(outers)])
+
+
 # ----------------------------------------------------------- 3D: the sign ---
 def sign_solids(outline, faces, thickness, inlay, separate=1e-4):
     """{"backing", *faces}: each face colour inlay deep at the face, then the
@@ -197,88 +253,30 @@ def bar(length, depth, height, radius, top_chamfer, bottom_chamfer):
 
 
 # ---------------------------------------------------------------- export ----
-def export_stl(m, path):
+def to_trimesh(m):
+    """manifold3d Manifold -> indexed trimesh (no re-welding)."""
     mesh = m.to_mesh()
-    trimesh.Trimesh(mesh.vert_properties[:, :3], mesh.tri_verts,
-                    process=False).export(path)
+    return trimesh.Trimesh(mesh.vert_properties[:, :3], mesh.tri_verts, process=False)
+
+
+def export_stl(m, path):
+    """Write a Manifold to STL; raise unless it reloads watertight."""
+    to_trimesh(m).export(path)
     back = trimesh.load(path)
     lo, hi = back.bounds
     print(f"wrote {path}: {hi[0] - lo[0]:.1f} x {hi[1] - lo[1]:.1f} x "
-          f"{hi[2] - lo[2]:.1f} mm, {back.volume / 1000:.1f} cm^3, "
-          f"watertight on reload: {back.is_watertight}")
+          f"{hi[2] - lo[2]:.1f} mm, {back.volume / 1000:.1f} cm^3")
+    if not back.is_watertight:
+        raise ValueError(f"{path}: not watertight on reload")
 
 
-def export_3mf(path, name, parts, bed_centre=(128.0, 128.0)):
-    """One object made of several parts, each already given its filament, in the
-    Bambu/Orca project layout (meshes in 3D/Objects, per-part filament in
-    Metadata/model_settings.config). parts: [(part name, Manifold, filament)],
-    already in print pose; the object lands on the bed centre."""
-    ns = uuid.uuid5(uuid.NAMESPACE_URL, "3dprint/" + name)
-    uid = lambda key: str(uuid.uuid5(ns, key))
-    top = len(parts) + 1
-    ident = "1 0 0 0 1 0 0 0 1 0 0 0"
-    place = f"1 0 0 0 1 0 0 0 1 {bed_centre[0]:g} {bed_centre[1]:g} 0"
-    head = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" '
-            'xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/'
-            'core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/'
-            '2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/'
-            '2015/06" requiredextensions="p">\n'
-            ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n')
-
-    meshes, comps, settings = [], [], []
-    for i, (part, m, filament) in enumerate(parts, start=1):
-        mesh = m.to_mesh()
-        v = "".join(f'<vertex x="{x:.5f}" y="{y:.5f}" z="{z:.5f}"/>'
-                    for x, y, z in mesh.vert_properties[:, :3])
-        t = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>'
-                    for a, b, c in mesh.tri_verts)
-        meshes.append(f' <object id="{i}" p:UUID="{uid(f"mesh{i}")}" type="model">'
-                      f'<mesh><vertices>{v}</vertices><triangles>{t}</triangles>'
-                      '</mesh></object>\n')
-        comps.append(f'<component p:path="/3D/Objects/object_1.model" '
-                     f'objectid="{i}" p:UUID="{uid(f"comp{i}")}" transform="{ident}"/>')
-        settings.append(
-            f'    <part id="{i}" subtype="normal_part">\n'
-            f'      <metadata key="name" value="{part}"/>\n'
-            '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
-            f'      <metadata key="extruder" value="{filament}"/>\n    </part>\n')
-
-    objects = head + ' <resources>\n' + "".join(meshes) + ' </resources>\n <build/>\n</model>\n'
-    model = (head.replace(' <metadata name="BambuStudio:3mfVersion">',
-                          f' <metadata name="Title">{name}</metadata>\n'
-                          ' <metadata name="BambuStudio:3mfVersion">') +
-             f' <resources>\n  <object id="{top}" p:UUID="{uid("object")}" '
-             f'type="model"><components>{"".join(comps)}</components></object>\n'
-             f' </resources>\n <build p:UUID="{uid("build")}"><item objectid="{top}" '
-             f'p:UUID="{uid("item")}" transform="{place}" printable="1"/></build>\n'
-             '</model>\n')
-    config = ('<?xml version="1.0" encoding="UTF-8"?>\n<config>\n'
-              f'  <object id="{top}">\n    <metadata key="name" value="{name}"/>\n'
-              f'    <metadata key="extruder" value="{parts[0][2]}"/>\n'
-              + "".join(settings) + '  </object>\n'
-              '  <plate>\n    <metadata key="plater_id" value="1"/>\n'
-              '    <metadata key="plater_name" value=""/>\n'
-              '    <metadata key="locked" value="false"/>\n    <model_instance>\n'
-              f'      <metadata key="object_id" value="{top}"/>\n'
-              '      <metadata key="instance_id" value="0"/>\n'
-              '    </model_instance>\n  </plate>\n  <assemble>\n'
-              f'   <assemble_item object_id="{top}" instance_id="0" '
-              f'transform="{place}" offset="0 0 0"/>\n  </assemble>\n</config>\n')
-    rel = ('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://'
-           'schemas.openxmlformats.org/package/2006/relationships">\n <Relationship '
-           'Target="{}" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/'
-           '2013/01/3dmodel"/>\n</Relationships>\n')
-    types = ('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.'
-             'openxmlformats.org/package/2006/content-types">\n <Default Extension='
-             '"rels" ContentType="application/vnd.openxmlformats-package.'
-             'relationships+xml"/>\n <Default Extension="model" ContentType='
-             '"application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
-             ' <Default Extension="config" ContentType="text/xml"/>\n</Types>\n')
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", types)
-        z.writestr("_rels/.rels", rel.format("/3D/3dmodel.model"))
-        z.writestr("3D/3dmodel.model", model)
-        z.writestr("3D/_rels/3dmodel.model.rels", rel.format("/3D/Objects/object_1.model"))
-        z.writestr("3D/Objects/object_1.model", objects)
-        z.writestr("Metadata/model_settings.config", config)
+def export_3mf(path, name, parts, bed_centre=(128.0, 128.0), margin=8.0):
+    """One object made of several parts, each with its own filament, as a
+    project 3MF (via project3mf.write_project, so it gets the same checks).
+    parts: [(part name, Manifold, filament)], already in print pose; the
+    object lands with its footprint centred on bed_centre."""
+    from .project3mf import Part, Placed, write_project
+    write_project(path, name, [("", [Placed(
+        name, [Part(p, to_trimesh(m), f) for p, m, f in parts], tuple(bed_centre),
+        filament=parts[0][2])])], margin=margin)
     print(f"wrote {path}: " + ", ".join(f"{p} -> filament {f}" for p, _, f in parts))

@@ -52,4 +52,5 @@ module lid_part() {
 if (part == "box") box_part();
 else if (part == "lid") translate([0, 0, -(g_z + clear)]) lid_part();   // flat on the bed
 else if (part == "lid_seated") lid_part();                                // for fit checks
-else { box_part(); lid_part(); }
+else if (part == "all") { box_part(); lid_part(); }
+else assert(false, str("unknown part: ", part));                          // catches typos
