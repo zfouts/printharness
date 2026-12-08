@@ -2,13 +2,20 @@
 reports grams and time per plate.
 
     python -m printharness.slicecheck out/thing.3mf [more.3mf ...]
+    python -m printharness.slicecheck --machine m.json --process p.json --filament f.json x.3mf
+
+    from printharness.slicecheck import check
+    plates = check("out/thing.3mf")   # raises unless every plate sliced
 
 Uses a throwaway --datadir, so your Orca config is never touched, and a
 minimal scratch profile (the CLI can't resolve the packed system presets):
 0.2 mm layers, 2 walls, 15 % infill, 256 x 256 bed, PLA at 1.24 g/cm3, speeds
 of a fast CoreXY printer. Per-object settings baked into the 3MF (walls,
 infill, supports, brim) still apply. Times are this profile's estimate; your
-slicer with your printer's profile will differ somewhat.
+slicer with your printer's profile will differ somewhat. For real numbers,
+pass your own machine/process/filament profiles as JSON files. They must be
+complete ("inherits": "", every key present): the CLI can't resolve
+inherited system presets.
 """
 import glob
 import json
@@ -17,6 +24,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
+from xml.etree import ElementTree
 
 from .apps import ORCASLICER
 
@@ -51,14 +60,16 @@ def slice_project(path, machine=None, process=None, filament=None):
         for name, prof in (("m", machine or MACHINE), ("p", process or PROCESS),
                            ("f", filament or FILAMENT)):
             files.append(os.path.join(tmp, f"{name}.json"))
-            json.dump(prof, open(files[-1], "w"))
+            with open(files[-1], "w") as f:
+                json.dump(prof, f)
         r = subprocess.run([ORCASLICER, "--datadir", os.path.join(tmp, "data"),
                             "--load-settings", f"{files[0]};{files[1]}",
                             "--load-filaments", files[2], "--arrange", "0", "--slice", "0",
                             "--outputdir", out, path], capture_output=True, text=True)
         res = {}
         for g in sorted(glob.glob(os.path.join(out, "*.gcode"))):
-            txt = open(g, errors="ignore").read()
+            with open(g, errors="ignore") as f:
+                txt = f.read()
             grams = re.search(r"total filament weight \[g\] : ([\d.]+)|filament used \[g\] = ([\d.]+)", txt)
             t = re.search(r"estimated printing time \(normal mode\) = (.+)", txt)
             sup = len(re.findall(r";TYPE:Support|; FEATURE: Support", txt))
@@ -69,16 +80,66 @@ def slice_project(path, machine=None, process=None, filament=None):
         return r.returncode, res
 
 
-def main(paths):
+def plate_count(path):
+    """Plates with at least one object in a project 3MF, from
+    Metadata/model_settings.config; None for a plain 3MF without one."""
+    with zipfile.ZipFile(path) as z:
+        if "Metadata/model_settings.config" not in z.namelist():
+            return None
+        root = ElementTree.fromstring(z.read("Metadata/model_settings.config"))
+    return sum(1 for p in root.iter("plate") if p.find("model_instance") is not None)
+
+
+def check(path, machine=None, process=None, filament=None):
+    """Slice and insist on success: exit 0, and one G-code per plate that has
+    objects on it. Returns {plate: (grams, time, support features)}."""
+    code, res = slice_project(path, machine, process, filament)
+    want = plate_count(path)
+    problems = []
+    if code:
+        problems.append(f"OrcaSlicer exited {code}")
+    if not res:
+        problems.append("nothing sliced")
+    elif want is not None and len(res) != want:
+        problems.append(f"{len(res)} of {want} plates sliced")
+    if problems:
+        raise RuntimeError(f"{os.path.basename(path)}: " + "; ".join(problems))
+    return res
+
+
+def _profile(path):
+    if path is None:
+        return None
+    with open(path) as f:
+        prof = json.load(f)
+    if prof.get("inherits"):
+        raise SystemExit(f"{path} inherits '{prof['inherits']}': the CLI needs a complete "
+                         "profile (flatten it first)")
+    return prof
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(prog="python -m printharness.slicecheck",
+                                 description="Slice project 3MFs with the OrcaSlicer CLI.")
+    ap.add_argument("paths", nargs="+", metavar="3mf")
+    ap.add_argument("--machine", help="machine profile JSON (default: scratch 256 mm CoreXY)")
+    ap.add_argument("--process", help="process profile JSON (default: scratch 0.2 mm)")
+    ap.add_argument("--filament", help="filament profile JSON (default: PLA 1.24 g/cm3)")
+    a = ap.parse_args(argv)
+    profiles = [_profile(a.machine), _profile(a.process), _profile(a.filament)]
     ok = True
-    for path in paths:
-        code, res = slice_project(path)
-        print(f"{os.path.basename(path)}: exit {code}")
+    for path in a.paths:
+        try:
+            res = check(path, *profiles)
+            print(f"{os.path.basename(path)}: ok")
+        except RuntimeError as e:
+            print(f"FAILED {e}")
+            res, ok = {}, False
         for plate, (grams, t, sup) in res.items():
             print(f"  {plate}: {grams} g, {t}" + (f", {sup} support features" if sup else ""))
-        ok &= code == 0 and bool(res)
     return ok
 
 
 if __name__ == "__main__":
-    sys.exit(0 if main(sys.argv[1:]) else 1)
+    sys.exit(0 if main() else 1)

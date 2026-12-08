@@ -1,7 +1,8 @@
 """Geometry checks: single watertight parts, collisions, insertion sweeps and
-section plots.
+section plots; plus cleaning, comparing and previewing supplied meshes.
 
     from printharness.meshcheck import check_part, overlap, sweep, section_plot
+    from printharness.meshcheck import clean_mesh, deviation, preview_png
 
 Prove a check on a known-bad case before trusting a clean result.
 """
@@ -12,8 +13,11 @@ import trimesh
 
 
 def check_part(mesh, name="part", bodies=1):
-    """Raise unless the mesh is watertight and has `bodies` separate pieces.
-    A floating sliver is watertight too, and slicers refuse to slice it."""
+    """Raise unless the mesh is watertight and has `bodies` separate pieces
+    (None skips the count). A floating sliver is watertight too, and slicers
+    refuse to slice it."""
+    if len(mesh.faces) == 0:
+        raise ValueError(f"{name}: empty mesh")
     if not mesh.is_watertight:
         raise ValueError(f"{name}: not watertight")
     if bodies is not None and mesh.body_count != bodies:
@@ -46,7 +50,9 @@ def sweep(moving, fixed, direction, travel, step=0.25, flex_axis=None, max_flex=
     Returns {"hits": [(distance, volume), ...], "max_flex": (distance, mm) or
     None}. If flex_axis is given (e.g. (0, 1, 0)), also finds how far the
     moving part (usually just its snap finger, cut out on its own) must
-    deflect along that axis to clear at each hit: the snap's flex."""
+    deflect along that axis to clear at each hit: the snap's flex. A hit that
+    still collides at max_flex reports math.inf: it can't be cleared by
+    flexing that way at all (wrong axis or sign, or a solid wall)."""
     mv, fx = _m(moving), _m(fixed)
     d = np.asarray(direction, float)
     d /= np.linalg.norm(d)
@@ -59,15 +65,18 @@ def sweep(moving, fixed, direction, travel, step=0.25, flex_axis=None, max_flex=
         hits.append((float(k), float(v)))
         if flex_axis is not None:
             ax = np.asarray(flex_axis, float)
-            lo, hi = 0.0, max_flex
-            for _ in range(20):
-                mid = (lo + hi) / 2
-                if (mk.translate(tuple(ax * mid)) ^ fx).volume() <= 0.01:
-                    hi = mid
-                else:
-                    lo = mid
-            if worst is None or hi > worst[1]:
-                worst = (float(k), hi)
+            if (mk.translate(tuple(ax * max_flex)) ^ fx).volume() > 0.01:
+                need = math.inf                      # still collides at max_flex
+            else:
+                lo, need = 0.0, max_flex
+                for _ in range(20):
+                    mid = (lo + need) / 2
+                    if (mk.translate(tuple(ax * mid)) ^ fx).volume() <= 0.01:
+                        need = mid
+                    else:
+                        lo = mid
+            if worst is None or need > worst[1]:
+                worst = (float(k), need)
     return {"hits": hits, "max_flex": worst}
 
 
@@ -106,6 +115,68 @@ def section_plot(meshes, out, axis="x", at=None, xlim=None, ylim=None, title=Non
         ax.set_ylim(*ylim)
     ax.set_title(title or f"section at {axis} = {at:.1f} mm")
     fig.savefig(out, dpi=100, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def to_trimesh(m):
+    """manifold3d.Manifold -> trimesh."""
+    mm = m.to_mesh()
+    return trimesh.Trimesh(np.asarray(mm.vert_properties)[:, :3], np.asarray(mm.tri_verts))
+
+
+def clean_mesh(mesh, tol=0.002):
+    """Collapse sliver edges and micro-steps no larger than `tol` mm
+    (manifold3d's simplify). Supplied STLs often carry them from the CAD
+    program that tessellated them, and SolidCraft's mesh.convert refuses them.
+    Raises if the result isn't one watertight piece per input piece; report
+    the volume change it made."""
+    out = to_trimesh(manifold(mesh).simplify(tol))
+    if not out.is_watertight or out.body_count != mesh.body_count:
+        raise ValueError(f"clean_mesh({tol}) broke the mesh: watertight={out.is_watertight}, "
+                         f"{out.body_count} bodies (had {mesh.body_count})")
+    return out
+
+
+def deviation(a, b, samples=20000, seed=1):
+    """How far two surfaces are apart, both ways: (max, 99th percentile) in mm
+    over `samples` points sampled on each. Use it to prove a converted or
+    rebuilt part still matches the mesh it came from; volume alone misses a
+    surface pushed out in one place and in at another."""
+    pa, _ = trimesh.sample.sample_surface(a, samples, seed=seed)
+    pb, _ = trimesh.sample.sample_surface(b, samples, seed=seed)
+    d = np.abs(np.concatenate([trimesh.proximity.signed_distance(b, pa),
+                               trimesh.proximity.signed_distance(a, pb)]))
+    return float(d.max()), float(np.percentile(d, 99))
+
+
+def preview_png(meshes, out, views=((30, -60), (-25, 120)), title=None):
+    """A quick shaded matplotlib picture of [(mesh, colour)] from each
+    (elevation, azimuth) in `views`, side by side: for looking at a supplied
+    mesh, or when Blender isn't installed. Not a product render."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgb
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+    lo = np.min([m.bounds[0] for m, _ in meshes], axis=0)
+    hi = np.max([m.bounds[1] for m, _ in meshes], axis=0)
+    light = np.array([0.3, -0.5, 0.8]) / np.linalg.norm([0.3, -0.5, 0.8])
+    fig = plt.figure(figsize=(7 * len(views), 6))
+    for k, (el, az) in enumerate(views):
+        ax = fig.add_subplot(1, len(views), k + 1, projection="3d")
+        for mesh, colour in meshes:
+            shade = 0.35 + 0.65 * np.abs(mesh.face_normals @ light)
+            ax.add_collection3d(Poly3DCollection(
+                mesh.triangles, facecolors=np.array(to_rgb(colour))[None] * shade[:, None],
+                linewidths=0))
+        ax.set_xlim(lo[0], hi[0]); ax.set_ylim(lo[1], hi[1]); ax.set_zlim(lo[2], hi[2])
+        ax.set_box_aspect(np.array(hi - lo, dtype=float))   # a fresh array: trimesh's are read-only
+        ax.view_init(el, az)
+    if title:
+        fig.suptitle(title)
+    fig.tight_layout()
+    fig.savefig(out, dpi=90)
     plt.close(fig)
     return out
 

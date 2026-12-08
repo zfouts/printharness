@@ -15,6 +15,9 @@ their root; the rules for designing, checking and rendering prints live there.
   (`tests/`). Run `.venv/bin/python -m pytest -q tests`.
 - `examples/slide_box/build.py` runs the whole pipeline (export, checks, 3MF,
   slice, renders); run it after changes that touch more than one module.
+  `examples/slide_box_cad/build.py` is the same box as a SolidCraft model;
+  run it after changes to `solidcraft`. The SolidCraft tests skip when
+  SolidCraft can't start.
 - Renders: one Blender at a time, never from parallel agents.
 - When a lesson comes out of a design session, put the reusable part here
   (a helper, a check, a gotcha in `templates/CLAUDE.md`), not the design.
