@@ -129,8 +129,9 @@ def clean_mesh(mesh, tol=0.002):
     """Collapse sliver edges and micro-steps no larger than `tol` mm
     (manifold3d's simplify). Supplied STLs often carry them from the CAD
     program that tessellated them, and SolidCraft's mesh.convert refuses them.
-    Raises if the result isn't one watertight piece per input piece; report
-    the volume change it made."""
+    Raises if the result isn't one watertight piece per input piece. It
+    doesn't report the volume change; compare out.volume with mesh.volume
+    (or use deviation()) and put the change in the README."""
     out = to_trimesh(manifold(mesh).simplify(tol))
     if not out.is_watertight or out.body_count != mesh.body_count:
         raise ValueError(f"clean_mesh({tol}) broke the mesh: watertight={out.is_watertight}, "

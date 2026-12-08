@@ -218,8 +218,9 @@ with scd.session(allow=[HERE]) as d:
    2.5 for bumps (`BUMP`), and the safety factor per material (PLA, PLA-CF,
    PETG, PETG-CF, ABS, ASA), using across-layer or along-layer strength as the
    orientation dictates. The table holds Bambu datasheet values from ideal
-   test bars; real across-layer strength is lower (for PLA, assume about
-   15 MPa against the datasheet's 35), so set `need` with that in mind.
+   test bars; `check()` scales across-layer strength by `ACROSS_DERATE`
+   (PLA's datasheet 35 MPa becomes about 15) unless you pass
+   `across_derate=1.0`.
 5. **Slice it.** `python -m printharness.slicecheck out/<project>.3mf` (or
    `slicecheck.check()`): it fails unless OrcaSlicer exits 0 and every plate
    slices. Record the grams and time in the README.

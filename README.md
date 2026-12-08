@@ -137,8 +137,10 @@ and skip when it can't start.
   (0.2 mm layers, 256 mm bed, PLA). Pass `--machine`, `--process` and
   `--filament` with complete (non-inheriting) profile JSONs for your printer's
   real numbers.
-- **Strengths are datasheet values.** `strength` uses Bambu Lab's published
-  tensile strengths, from ideal test bars. Real parts, especially across the
-  layers, come in lower; choose the required safety factor with that in mind.
+- **Strengths start from datasheet values.** `strength` uses Bambu Lab's
+  published tensile strengths, from ideal test bars. Real parts come in lower
+  across the layers, so checks scale across-layer strength by `ACROSS_DERATE`
+  (15/35: PLA's 35 MPa becomes the house rule's 15). Pass `across_derate=1.0`
+  for the raw datasheet number.
 - **Fonts.** The fonts in `printharness/fonts/` are under the SIL Open Font
   License; the license files are included.

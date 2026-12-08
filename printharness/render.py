@@ -89,10 +89,11 @@ def _run(spec, on_saved=None):
             p = subprocess.Popen([BLENDER, "-b", "--python-exit-code", "1", "-P", SCENE,
                                   "--", f.name], stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, errors="replace")
-            for line in p.stdout:
-                tail.append(line.rstrip())
-                if line.startswith("printharness saved: ") and on_saved:
-                    on_saved(line.split(": ", 1)[1].strip())
+            with p.stdout:
+                for line in p.stdout:
+                    tail.append(line.rstrip())
+                    if line.startswith("printharness saved: ") and on_saved:
+                        on_saved(line.split(": ", 1)[1].strip())
             code = p.wait()
     finally:
         os.remove(f.name)

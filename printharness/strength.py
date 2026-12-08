@@ -5,7 +5,7 @@ geometry instead of re-deriving the numbers.
     from printharness.strength import cantilever, check
 
     s = cantilever(force=20, length=30, width=12, thickness=4)   # N, mm -> MPa
-    check("hook arm", s, "PETG", across_layers=False, need=3)
+    check("hook arm", s, "PETG HF", across_layers=False, need=3)
 
 Strengths are Bambu Lab's datasheet tensile strengths (ISO 527) for their
 filaments, along the layers (X-Y) and across them (Z), in MPa. Using tensile
@@ -13,14 +13,17 @@ strength for bending stress is on the safe side (flexural strengths are
 higher). Datasheet bars are printed in ideal conditions, so real parts,
 especially across the layers, often come in well below them: the harness's
 long-standing rule of thumb for PLA across layers is about 15 MPa, against
-the datasheet's 35. Pick `need` (the required safety factor) per material and
-use with that in mind; this module doesn't choose it for you.
+the datasheet's 35. So safety_factor() and check() scale across-layer
+strength by ACROSS_DERATE (15 / 35, about 0.43) by default; pass
+across_derate=1.0 to use the raw datasheet number. Pick `need` (the required
+safety factor) per material; this module doesn't choose it for you.
 
 Loads are multiplied by BUMP (2.5) for bumps and knocks before comparing.
 """
 from dataclasses import dataclass
 
 BUMP = 2.5
+ACROSS_DERATE = 15 / 35   # house rule (PLA ~15 MPa across layers) over its datasheet 35
 
 
 @dataclass(frozen=True)
@@ -34,7 +37,7 @@ _TDS = "https://cdn.shopify.com/s/files/1/0380/5149/files/"
 MATERIALS = {
     "PLA": Material(39, 35, _TDS + "Bambu_PLA_Basic_Technical_Data_Sheet.pdf"),
     "PLA-CF": Material(38, 26, _TDS + "Bambu_PLA-CF_Technical_Data_Sheet.pdf"),
-    "PETG": Material(34, 23, "Bambu PETG HF Technical Data Sheet V1.0"),
+    "PETG HF": Material(34, 23, "Bambu PETG HF Technical Data Sheet V1.0"),
     "PETG Basic": Material(48, 39, "Bambu PETG Basic Technical Data Sheet V2.0"),
     "PETG-CF": Material(35, 29, "Bambu PETG-CF Technical Data Sheet V3.0 (V2.0 listed 59 / 38)"),
     "ABS": Material(41, 32, "Bambu ABS Technical Data Sheet V2.0"),
@@ -85,19 +88,30 @@ def tension(force, area):
     return force / area
 
 
-def safety_factor(stress, material, across_layers, bump=BUMP):
-    """Strength over (stress at the design load x bump)."""
-    return strength(material, across_layers) / (stress * bump)
+def design_strength(material, across_layers, across_derate=ACROSS_DERATE):
+    """The strength (MPa) checks compare against: the datasheet value along
+    the layers, or across them scaled by across_derate."""
+    s = strength(material, across_layers)
+    return s * across_derate if across_layers else s
 
 
-def check(name, stress, material, across_layers, need, bump=BUMP):
+def safety_factor(stress, material, across_layers, bump=BUMP, across_derate=ACROSS_DERATE):
+    """Design strength over (stress at the design load x bump)."""
+    return design_strength(material, across_layers, across_derate) / (stress * bump)
+
+
+def check(name, stress, material, across_layers, need, bump=BUMP,
+          across_derate=ACROSS_DERATE):
     """Print one line for the README and raise if the safety factor is under
     need. stress is at the design load (before the bump factor)."""
-    sf = safety_factor(stress, material, across_layers, bump)
+    sf = safety_factor(stress, material, across_layers, bump, across_derate)
     m = material if isinstance(material, str) else "custom"
+    allowed = design_strength(material, across_layers, across_derate)
+    derated = (f" (datasheet {strength(material, True):g} x {across_derate:.2f})"
+               if across_layers and across_derate != 1 else "")
     line = (f"{name}: {stress:.1f} MPa at the design load, x{bump:g} bump = "
             f"{stress * bump:.1f} MPa; {m} {'across' if across_layers else 'along'} the "
-            f"layers {strength(material, across_layers):g} MPa -> safety factor {sf:.1f} "
+            f"layers {allowed:.1f} MPa{derated} -> safety factor {sf:.1f} "
             f"(need {need:g})")
     print(line)
     if sf < need:

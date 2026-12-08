@@ -174,3 +174,16 @@ def test_import_mesh_never_overwrites_the_supplied_file(sc, tmp_path):
     with scd.session(allow=[tmp_path]) as d:
         with pytest.raises(scd.SolidCraftError, match="overwrite"):
             scd.import_mesh(d, src, str(tmp_path))
+
+
+def test_import_mesh_records_a_clean_that_breaks_the_shell(sc, tmp_path, monkeypatch):
+    # raw tries fail (unknown method) and cleaning raises: both land in the
+    # report instead of a bare ValueError escaping on the first clean
+    def broken(mesh, tol):
+        raise ValueError("clean_mesh(0.002) broke the mesh")
+    monkeypatch.setattr(scd, "clean_mesh", broken)
+    src = str(tmp_path / "part.stl")
+    cube((10, 10, 10)).export(src)
+    with scd.session(allow=[tmp_path]) as d:
+        with pytest.raises(scd.SolidCraftError, match="no conversion passed.*broke the mesh"):
+            scd.import_mesh(d, src, str(tmp_path / "src"), methods=("no-such-method",))

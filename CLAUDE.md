@@ -19,5 +19,6 @@ their root; the rules for designing, checking and rendering prints live there.
   run it after changes to `solidcraft`. The SolidCraft tests skip when
   SolidCraft can't start.
 - Renders: one Blender at a time, never from parallel agents.
+- Reviewing a PR on this repo: follow `.claude/skills/reviewing-printharness-prs`.
 - When a lesson comes out of a design session, put the reusable part here
   (a helper, a check, a gotcha in `templates/CLAUDE.md`), not the design.
